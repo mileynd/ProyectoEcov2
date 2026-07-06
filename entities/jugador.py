@@ -8,10 +8,8 @@ from entities.eco import Eco
 
 class Jugador:
 
-    def __init__(
-        self,
-        inicio=(167, 1167)
-    ):
+    def __init__(self, inicio):
+        # Rectángulo invisible utilizado para las colisiones.
         self.rect = pygame.Rect(
             inicio[0],
             inicio[1],
@@ -25,18 +23,21 @@ class Jugador:
 
         self.velocidad = VELOCIDAD_JUGADOR
 
+        # Ecos e impactos contra las paredes.
         self.ecos = []
         self.impactos = []
 
-        self.ultimo_pulso = (
-            -COOLDOWN_PULSO
-        )
+        # Control del pulso fuerte.
+        self.ultimo_pulso = -COOLDOWN_PULSO
 
-        # Momento hasta el cual permanece activa la luz.
+        # Se conserva para mantener compatibilidad
+        # aunque ya no existan orbes en el juego.
         self.luz_hasta = 0
-    # Sistema de vidas
+
+        # Sistema de vidas.
         self.vidas = VIDAS_INICIALES
         self.invulnerable_hasta = 0
+
     # ======================================================
     # MOVIMIENTO
     # ======================================================
@@ -46,30 +47,30 @@ class Jugador:
 
         direccion = pygame.Vector2(0, 0)
 
-        if teclas[pygame.K_w]:
+        # Movimiento con WASD o flechas.
+        if teclas[pygame.K_w] or teclas[pygame.K_UP]:
             direccion.y -= 1
 
-        if teclas[pygame.K_s]:
+        if teclas[pygame.K_s] or teclas[pygame.K_DOWN]:
             direccion.y += 1
 
-        if teclas[pygame.K_a]:
+        if teclas[pygame.K_a] or teclas[pygame.K_LEFT]:
             direccion.x -= 1
 
-        if teclas[pygame.K_d]:
+        if teclas[pygame.K_d] or teclas[pygame.K_RIGHT]:
             direccion.x += 1
 
         if direccion.length_squared() == 0:
             return False
 
+        # Evita que el movimiento diagonal sea más rápido.
         direccion = direccion.normalize()
 
-        movimiento = (
-            direccion
-            * self.velocidad
-        )
-
+        movimiento = direccion * self.velocidad
         posicion_anterior = self.pos.copy()
 
+        # Movimiento separado por ejes para mejorar
+        # las colisiones con las paredes.
         self._mover_eje(
             movimiento.x,
             0,
@@ -83,17 +84,11 @@ class Jugador:
         )
 
         return (
-            self.pos.distance_to(
-                posicion_anterior
-            ) > 0
+            self.pos.distance_to(posicion_anterior)
+            > 0
         )
 
-    def _mover_eje(
-        self,
-        dx,
-        dy,
-        paredes
-    ):
+    def _mover_eje(self, dx, dy, paredes):
         self.pos.x += dx
         self.pos.y += dy
 
@@ -125,6 +120,99 @@ class Jugador:
         self.rect.center = (
             round(self.pos.x),
             round(self.pos.y)
+        )
+
+    # ======================================================
+    # DIBUJAR JUGADOR COMO PUNTO AZUL
+    # ======================================================
+
+    def dibujar(self, ventana, camera):
+        """
+        Dibuja únicamente un pequeño punto azul
+        con un resplandor tenue.
+
+        El rectángulo de colisión no se muestra.
+        """
+
+        if not self.debe_dibujarse():
+            return
+
+        posicion_pantalla = camera.aplicar_punto(
+            self.rect.center
+        )
+
+        x = int(posicion_pantalla[0])
+        y = int(posicion_pantalla[1])
+
+        tiempo = pygame.time.get_ticks()
+
+        # Pulsación suave del resplandor.
+        pulsacion = int(
+            2 * math.sin(tiempo * 0.006)
+        )
+
+        # Superficie transparente del brillo.
+        brillo = pygame.Surface(
+            (60, 60),
+            pygame.SRCALPHA
+        )
+
+        centro_brillo = (30, 30)
+
+        # Sombra exterior muy tenue.
+        pygame.draw.circle(
+            brillo,
+            (20, 90, 255, 14),
+            centro_brillo,
+            25 + pulsacion
+        )
+
+        # Resplandor medio.
+        pygame.draw.circle(
+            brillo,
+            (30, 140, 255, 25),
+            centro_brillo,
+            17 + pulsacion
+        )
+
+        # Resplandor cercano.
+        pygame.draw.circle(
+            brillo,
+            (60, 190, 255, 45),
+            centro_brillo,
+            10 + pulsacion
+        )
+
+        ventana.blit(
+            brillo,
+            (
+                x - 30,
+                y - 30
+            )
+        )
+
+        # Borde celeste.
+        pygame.draw.circle(
+            ventana,
+            (100, 210, 255),
+            (x, y),
+            6
+        )
+
+        # Punto azul principal.
+        pygame.draw.circle(
+            ventana,
+            (20, 120, 255),
+            (x, y),
+            4
+        )
+
+        # Centro luminoso.
+        pygame.draw.circle(
+            ventana,
+            (220, 250, 255),
+            (x, y),
+            2
         )
 
     # ======================================================
@@ -170,18 +258,20 @@ class Jugador:
         vida,
         desgaste
     ):
-        espacio = (
-            MAX_ECOS
-            - len(self.ecos)
+        espacio_disponible = (
+            MAX_ECOS - len(self.ecos)
         )
 
-        if espacio <= 0:
+        if espacio_disponible <= 0:
             return
 
         cantidad = min(
             cantidad,
-            espacio
+            espacio_disponible
         )
+
+        if cantidad <= 0:
+            return
 
         for i in range(cantidad):
             angulo = (
@@ -211,7 +301,6 @@ class Jugador:
     ):
         ahora = pygame.time.get_ticks()
 
-        # Si ya tenía luz, se agregan más segundos.
         inicio = max(
             ahora,
             self.luz_hasta
@@ -239,14 +328,10 @@ class Jugador:
         )
 
     # ======================================================
-    # ACTUALIZAR ECOS
+    # ACTUALIZAR ECOS Y REBOTES
     # ======================================================
 
-    def actualizar_ecos(
-        self,
-        paredes,
-        salida
-    ):
+    def actualizar_ecos(self, paredes, salida):
         self._actualizar_impactos()
 
         for eco in self.ecos[:]:
@@ -263,19 +348,24 @@ class Jugador:
 
             pared_impactada = None
 
+            # Buscar la pared tocada por el eco.
             for pared in paredes:
                 if pared.collidepoint(punto):
                     pared_impactada = pared
                     break
 
+            # Rebote contra una pared.
             if pared_impactada is not None:
                 self._crear_impacto(
                     eco.pos,
                     BLANCO
                 )
 
-                eco.desaparecer()
+                eco.rebotar_en_pared(
+                    pared_impactada
+                )
 
+            # La salida se revela en color azul.
             elif salida.collidepoint(punto):
                 self._crear_impacto(
                     eco.pos,
@@ -284,24 +374,24 @@ class Jugador:
 
                 eco.desaparecer()
 
-            if not eco.esta_vivo():
+            if (
+                not eco.esta_vivo()
+                and eco in self.ecos
+            ):
                 self.ecos.remove(eco)
 
     # ======================================================
-    # IMPACTOS
+    # IMPACTOS DEL ECO
     # ======================================================
 
-    def _crear_impacto(
-        self,
-        posicion,
-        color
-    ):
+    def _crear_impacto(self, posicion, color):
         self.impactos.append({
             "pos": pygame.Vector2(posicion),
             "vida": 255,
             "color": color
         })
 
+        # Evita acumular demasiados puntos.
         if len(self.impactos) > 600:
             self.impactos.pop(0)
 
@@ -318,11 +408,8 @@ class Jugador:
     # DIBUJAR ECOS
     # ======================================================
 
-    def dibujar_ecos(
-        self,
-        ventana,
-        camera
-    ):
+    def dibujar_ecos(self, ventana, camera):
+        # Dibujar partículas del eco.
         for eco in self.ecos:
             if not eco.esta_vivo():
                 continue
@@ -356,6 +443,7 @@ class Jugador:
                 2
             )
 
+        # Dibujar impactos contra paredes.
         for impacto in self.impactos:
             intensidad = max(
                 0,
@@ -365,27 +453,13 @@ class Jugador:
                 )
             )
 
-            factor = (
-                intensidad / 255
-            )
-
-            color_base = (
-                impacto["color"]
-            )
+            factor = intensidad / 255
+            color_base = impacto["color"]
 
             color = (
-                int(
-                    color_base[0]
-                    * factor
-                ),
-                int(
-                    color_base[1]
-                    * factor
-                ),
-                int(
-                    color_base[2]
-                    * factor
-                )
+                int(color_base[0] * factor),
+                int(color_base[1] * factor),
+                int(color_base[2] * factor)
             )
 
             pygame.draw.circle(
@@ -397,22 +471,22 @@ class Jugador:
                 3
             )
 
+    # ======================================================
+    # PULSO DISPONIBLE
+    # ======================================================
+
     def pulso_disponible(self):
         return (
             pygame.time.get_ticks()
             - self.ultimo_pulso
             >= COOLDOWN_PULSO
         )
-        # ======================================================
+
+    # ======================================================
     # VIDAS Y DAÑO
     # ======================================================
 
     def recibir_dano(self):
-        """
-        Reduce una vida solamente si el jugador
-        no está dentro del tiempo de invulnerabilidad.
-        """
-
         ahora = pygame.time.get_ticks()
 
         if ahora < self.invulnerable_hasta:
@@ -421,7 +495,8 @@ class Jugador:
         self.vidas -= 1
 
         self.invulnerable_hasta = (
-            ahora + INVULNERABILIDAD_MS
+            ahora
+            + INVULNERABILIDAD_MS
         )
 
         return True
@@ -433,10 +508,6 @@ class Jugador:
         )
 
     def reaparecer(self, inicio):
-        """
-        Devuelve al jugador a la posición inicial del nivel.
-        """
-
         self.rect.topleft = inicio
 
         self.pos.update(
@@ -449,76 +520,11 @@ class Jugador:
         self.luz_hasta = 0
 
     def debe_dibujarse(self):
-        """
-        Hace parpadear al jugador mientras está invulnerable.
-        """
-
         if not self.esta_invulnerable():
             return True
 
+        # Parpadea temporalmente después del daño.
         return (
-            pygame.time.get_ticks() // 120
+            pygame.time.get_ticks()
+            // 120
         ) % 2 == 0
-    # ======================================================
-# VIDAS Y DAÑO
-# ======================================================
-
-def recibir_dano(self):
-    """
-    Reduce una vida.
-
-    Retorna True cuando el daño fue aplicado.
-    Retorna False si el jugador todavía era invulnerable.
-    """
-
-    ahora = pygame.time.get_ticks()
-
-    if ahora < self.invulnerable_hasta:
-        return False
-
-    self.vidas -= 1
-
-    self.invulnerable_hasta = (
-        ahora + INVULNERABILIDAD_MS
-    )
-
-    return True
-
-
-def esta_invulnerable(self):
-    return (
-        pygame.time.get_ticks()
-        < self.invulnerable_hasta
-    )
-
-
-def reaparecer(self, inicio):
-    """
-    Coloca nuevamente al jugador al inicio del nivel.
-    """
-
-    self.rect.topleft = inicio
-
-    self.pos.update(
-        self.rect.center
-    )
-
-    self.ecos.clear()
-    self.impactos.clear()
-
-    # La luz se pierde cuando el jugador recibe daño.
-    self.luz_hasta = 0
-    self.vidas = VIDAS_INICIALES
-    self.invulnerable_hasta = 0
-
-def debe_dibujarse(self):
-    """
-    Hace que el jugador parpadee mientras es invulnerable.
-    """
-
-    if not self.esta_invulnerable():
-        return True
-
-    return (
-        pygame.time.get_ticks() // 120
-    ) % 2 == 0

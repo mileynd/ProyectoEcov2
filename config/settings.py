@@ -106,7 +106,7 @@ RADIO_LUZ = 260
 # AUDIO
 # ==========================================================
 
-VOLUMEN_MUSICA = 0.45
-VOLUMEN_PASOS = 0.85
-VOLUMEN_PULSO = 1.0
-VOLUMEN_ORBE = 0.9
+VOLUMEN_MUSICA = 1.0
+VOLUMEN_PASOS = 0.6
+VOLUMEN_PULSO = 0.8
+VOLUMEN_ORBE = 0.7

@@ -61,9 +61,10 @@ SALIDA = pygame.Rect(
 )
 
 
+# Jugador ubicado más hacia el centro del mapa.
 JUGADOR_INICIO = (
-    167,
-    1167
+    1000,
+    700
 )
 
 

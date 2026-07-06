@@ -3,8 +3,8 @@ import pygame
 
 NOMBRE = "Los túneles"
 
-#ANCHO_MAPA = 2000
-#ALTO_MAPA = 1334
+ANCHO_MAPA = 2000
+ALTO_MAPA = 1334
 
 
 PAREDES = [

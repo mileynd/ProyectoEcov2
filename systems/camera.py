@@ -1,35 +1,37 @@
 import pygame
 
-from config.settings import (
-    ANCHO,
-    ALTO,
-    MAPA_ANCHO,
-    MAPA_ALTO
-)
+from config.settings import ANCHO, ALTO
 
 
 class Camera:
-    """Cámara que sigue al jugador sin salir del mapa."""
 
-    def __init__(
-        self,
-        mapa_ancho=MAPA_ANCHO,
-        mapa_alto=MAPA_ALTO
-    ):
+    def __init__(self, mapa_ancho, mapa_alto):
         self.mapa_ancho = mapa_ancho
         self.mapa_alto = mapa_alto
 
-        self.offset = pygame.Vector2(0, 0)
+        self.offset = pygame.Vector2(
+            0,
+            0
+        )
 
-    def actualizar(self, rectangulo):
+    # ======================================================
+    # SEGUIR AL JUGADOR
+    # ======================================================
+
+    def actualizar(self, objetivo):
+        """
+        Coloca al jugador en el centro de la pantalla.
+        Cerca de los bordes del mapa, la cámara se detiene.
+        """
+
         objetivo_x = (
-            rectangulo.centerx
-            - ANCHO / 2
+            objetivo.centerx
+            - ANCHO // 2
         )
 
         objetivo_y = (
-            rectangulo.centery
-            - ALTO / 2
+            objetivo.centery
+            - ALTO // 2
         )
 
         limite_x = max(
@@ -52,21 +54,32 @@ class Camera:
             min(objetivo_y, limite_y)
         )
 
-    def aplicar_rect(self, rectangulo):
-        """Convierte un rectángulo del mapa a la pantalla."""
+    # ======================================================
+    # CONVERTIR RECTÁNGULO
+    # ======================================================
 
+    def aplicar_rect(self, rectangulo):
         return rectangulo.move(
             -round(self.offset.x),
             -round(self.offset.y)
         )
 
-    def aplicar_punto(self, punto):
-        """Convierte un punto del mapa a la pantalla."""
+    # ======================================================
+    # CONVERTIR PUNTO
+    # ======================================================
 
+    def aplicar_punto(self, punto):
         return (
-            round(punto[0] - self.offset.x),
-            round(punto[1] - self.offset.y)
+            round(
+                punto[0] - self.offset.x
+            ),
+            round(
+                punto[1] - self.offset.y
+            )
         )
 
     def reiniciar(self):
-        self.offset.update(0, 0)
+        self.offset.update(
+            0,
+            0
+        )

@@ -1,3 +1,4 @@
+import math
 import random
 import sys
 from pathlib import Path
@@ -7,8 +8,11 @@ import pygame
 from config.settings import *
 from entities.enemigo import Enemigo
 from entities.jugador import Jugador
-from entities.orbe_luz import OrbeLuz
 from systems.camera import Camera
+from systems.menu import (
+    dibujar_menu_inicio,
+    dibujar_instrucciones
+)
 from world.niveles import NIVELES
 
 
@@ -17,7 +21,11 @@ from world.niveles import NIVELES
 # ==========================================================
 
 BASE_DIR = Path(__file__).resolve().parent
+
 CARPETA_SONIDOS = BASE_DIR / "sounds"
+CARPETA_IMAGENES = BASE_DIR / "assets"
+
+RUTA_FONDO_MENU = CARPETA_IMAGENES / "menu_fondo.png"
 
 
 # ==========================================================
@@ -36,7 +44,12 @@ try:
         buffer=512
     )
 
-    pygame.mixer.set_num_channels(12)
+    pygame.mixer.set_num_channels(16)
+
+    print(
+        "[AUDIO] Mixer iniciado:",
+        pygame.mixer.get_init()
+    )
 
 except pygame.error as error:
     audio_disponible = False
@@ -53,6 +66,36 @@ ventana = pygame.display.set_mode(
 pygame.display.set_caption(TITULO)
 
 reloj = pygame.time.Clock()
+
+
+# ==========================================================
+# FONDO DEL MENÚ
+# ==========================================================
+
+fondo_menu = None
+
+if RUTA_FONDO_MENU.exists():
+    try:
+        fondo_menu = pygame.image.load(
+            str(RUTA_FONDO_MENU)
+        ).convert()
+
+        fondo_menu = pygame.transform.smoothscale(
+            fondo_menu,
+            (ANCHO, ALTO)
+        )
+
+    except pygame.error as error:
+        print(
+            "[AVISO] No se pudo cargar "
+            f"el fondo del menú: {error}"
+        )
+
+else:
+    print(
+        "[AVISO] No existe la imagen: "
+        f"{RUTA_FONDO_MENU}"
+    )
 
 
 # ==========================================================
@@ -81,10 +124,7 @@ fuente_pequena = pygame.font.SysFont(
 # SONIDOS
 # ==========================================================
 
-def cargar_sonido(
-    nombre,
-    volumen
-):
+def cargar_sonido(nombre, volumen):
     if not audio_disponible:
         return None
 
@@ -94,7 +134,6 @@ def cargar_sonido(
         print(
             f"[AVISO] Falta el sonido: {ruta}"
         )
-
         return None
 
     try:
@@ -102,19 +141,37 @@ def cargar_sonido(
             str(ruta)
         )
 
-        sonido.set_volume(volumen)
+        sonido.set_volume(
+            max(
+                0.0,
+                min(1.0, volumen)
+            )
+        )
+
+        print(
+            f"[AUDIO] Cargado: {nombre}"
+        )
 
         return sonido
 
     except pygame.error as error:
         print(
-            f"[AVISO] No se pudo cargar "
+            "[AVISO] No se pudo cargar "
             f"{nombre}: {error}"
         )
 
         return None
 
 
+def reproducir_sonido(sonido):
+    if sonido is None:
+        return
+
+    sonido.stop()
+    sonido.play()
+
+
+# Sonidos de pasos
 sonidos_pasos = [
     cargar_sonido(
         f"paso{i}.wav",
@@ -129,31 +186,62 @@ sonidos_pasos = [
     if sonido is not None
 ]
 
+
+# Sonidos del juego
 sonido_pulso = cargar_sonido(
     "clap.wav",
     VOLUMEN_PULSO
 )
 
-sonido_orbe = cargar_sonido(
-    "orbe.wav",
-    VOLUMEN_ORBE
+sonido_transicion = cargar_sonido(
+    "transicion.mp4",
+    0.75
+)
+
+
+# Sonidos del menú
+sonido_menu_mover = cargar_sonido(
+    "seleccionar.mp3",
+    0.65
+)
+
+sonido_menu_confirmar = cargar_sonido(
+    "menu_confirmar.wav",
+    0.80
 )
 
 
 # ==========================================================
-# MÚSICA DINÁMICA
+# MÚSICA
 # ==========================================================
 
 archivos_musica = {
+    "menu": CARPETA_SONIDOS / "menu.mp3",
     "ambient": CARPETA_SONIDOS / "ambient.ogg",
-    "tension": CARPETA_SONIDOS / "tension.ogg",
-    "chase": CARPETA_SONIDOS / "chase.ogg"
+    "tension": CARPETA_SONIDOS / "tension.mp3",
+    "chase": CARPETA_SONIDOS / "chase.mp3"
 }
 
 musica_actual = None
 
 
-def cambiar_musica(tipo):
+def detener_musica(fade_ms=300):
+    global musica_actual
+
+    if not audio_disponible:
+        return
+
+    try:
+        pygame.mixer.music.fadeout(fade_ms)
+        musica_actual = None
+
+    except pygame.error as error:
+        print(
+            f"[AVISO] No se pudo detener la música: {error}"
+        )
+
+
+def cambiar_musica(tipo, fade_ms=500):
     global musica_actual
 
     if not audio_disponible:
@@ -161,13 +249,16 @@ def cambiar_musica(tipo):
 
     ruta = archivos_musica.get(tipo)
 
-    # Si no existe tensión o persecución,
-    # continúa usando la música ambiental.
-    if ruta is None or not ruta.exists():
-        tipo = "ambient"
-        ruta = archivos_musica["ambient"]
+    if ruta is None:
+        print(
+            f"[AVISO] Música desconocida: {tipo}"
+        )
+        return
 
     if not ruta.exists():
+        print(
+            f"[AVISO] No existe la música: {ruta}"
+        )
         return
 
     if musica_actual == tipo:
@@ -181,15 +272,22 @@ def cambiar_musica(tipo):
         )
 
         pygame.mixer.music.set_volume(
-            VOLUMEN_MUSICA
+            max(
+                0.0,
+                min(1.0, VOLUMEN_MUSICA)
+            )
         )
 
         pygame.mixer.music.play(
             -1,
-            fade_ms=500
+            fade_ms=fade_ms
         )
 
         musica_actual = tipo
+
+        print(
+            f"[MÚSICA] Reproduciendo: {ruta.name}"
+        )
 
     except pygame.error as error:
         print(
@@ -197,10 +295,7 @@ def cambiar_musica(tipo):
         )
 
 
-def actualizar_musica(
-    jugador,
-    enemigos
-):
+def actualizar_musica(jugador, enemigos):
     enemigos_activos = [
         enemigo
         for enemigo in enemigos
@@ -220,17 +315,18 @@ def actualizar_musica(
 
     if distancia_minima < 180:
         cambiar_musica("chase")
-
     else:
         cambiar_musica("tension")
 
 
-cambiar_musica("ambient")
+# Música desde que se abre el menú.
+cambiar_musica("menu")
 
 
 # ==========================================================
-# CREAR NIVEL
+# CREACIÓN DEL NIVEL
 # ==========================================================
+
 def crear_enemigos(nivel):
     return [
         Enemigo(
@@ -238,8 +334,7 @@ def crear_enemigos(nivel):
             y,
             nivel.VELOCIDAD_ENEMIGOS
         )
-        for x, y
-        in nivel.ENEMIGOS_INICIO
+        for x, y in nivel.ENEMIGOS_INICIO
     ]
 
 
@@ -251,12 +346,6 @@ def crear_nivel(indice):
     )
 
     enemigos = crear_enemigos(nivel)
-
-    orbes = [
-        OrbeLuz(x, y)
-        for x, y
-        in nivel.ORBES_LUZ
-    ]
 
     camera = Camera(
         nivel.ANCHO_MAPA,
@@ -271,13 +360,12 @@ def crear_nivel(indice):
         nivel,
         jugador,
         enemigos,
-        orbes,
         camera
     )
 
 
 # ==========================================================
-# TEXTO
+# TEXTO GENERAL
 # ==========================================================
 
 def texto_centrado(
@@ -340,66 +428,262 @@ def pantalla_estado(
 
 
 # ==========================================================
-# TRANSICIÓN ENTRE MAPAS
+# TRANSICIÓN ENTRE NIVELES
 # ==========================================================
 
 def mostrar_transicion(
     numero_nivel,
     nombre_nivel
 ):
-    for frame in range(90):
+    # Detener la música anterior para que no se mezcle.
+    detener_musica(300)
+
+    # Reproducir el sonido especial de transición.
+    reproducir_sonido(
+        sonido_transicion
+    )
+
+    # 360 fotogramas a 60 FPS son aproximadamente 6 segundos.
+    duracion = 360
+
+    mensajes = {
+        1: (
+            "",
+            "Haz ruido para ver. Guarda silencio para sobrevivir."
+        ),
+        2: (
+            "Los enemigos pueden escucharte desde más lejos.",
+            "Piensa antes de emitir un pulso."
+        ),
+        3: (
+            "La oscuridad ya sabe que estás aquí.",
+            "Cada sonido puede ser el último."
+        )
+    }
+
+    objetivo, advertencia = mensajes.get(
+        numero_nivel,
+        (
+            "",
+            "Escucha. Revela. Sobrevive."
+        )
+    )
+
+    colores_nivel = {
+        1: AZUL_CLARO,
+        2: AMARILLO,
+        3: ROJO
+    }
+
+    color_nivel = colores_nivel.get(
+        numero_nivel,
+        AZUL_CLARO
+    )
+
+    for frame in range(duracion):
+
         for evento in pygame.event.get():
+
             if evento.type == pygame.QUIT:
+                if sonido_transicion is not None:
+                    sonido_transicion.stop()
+
                 return False
+
+            if (
+                evento.type == pygame.KEYDOWN
+                and evento.key == pygame.K_RETURN
+            ):
+                if sonido_transicion is not None:
+                    sonido_transicion.stop()
+
+                return True
 
         ventana.fill(NEGRO)
 
-        if frame < 20:
+        # Entrada y salida gradual.
+        if frame < 40:
             alpha = int(
-                frame / 20 * 255
+                frame / 40 * 255
             )
 
-        elif frame > 70:
+        elif frame > duracion - 40:
             alpha = int(
-                (90 - frame)
-                / 20
-                * 255
+                (duracion - frame)
+                / 40 * 255
             )
 
         else:
             alpha = 255
 
-        texto1 = fuente_grande.render(
+        alpha = max(
+            0,
+            min(255, alpha)
+        )
+
+        # Número del nivel.
+        texto_nivel = fuente_grande.render(
             f"NIVEL {numero_nivel}",
             True,
             BLANCO
         )
 
-        texto2 = fuente_mediana.render(
-            nombre_nivel,
-            True,
-            AZUL_CLARO
-        )
-
-        texto1.set_alpha(alpha)
-        texto2.set_alpha(alpha)
+        texto_nivel.set_alpha(alpha)
 
         ventana.blit(
-            texto1,
-            texto1.get_rect(
+            texto_nivel,
+            texto_nivel.get_rect(
                 center=(
                     ANCHO // 2,
-                    ALTO // 2 - 35
+                    ALTO // 2 - 150
                 )
             )
         )
 
+        # Nombre del nivel escrito progresivamente.
+        cantidad_letras = min(
+            len(nombre_nivel),
+            max(
+                0,
+                (frame - 35) // 5
+            )
+        )
+
+        nombre_visible = nombre_nivel[
+            :cantidad_letras
+        ].upper()
+
+        texto_nombre = fuente_mediana.render(
+            nombre_visible,
+            True,
+            color_nivel
+        )
+
+        texto_nombre.set_alpha(alpha)
+
         ventana.blit(
-            texto2,
-            texto2.get_rect(
+            texto_nombre,
+            texto_nombre.get_rect(
                 center=(
                     ANCHO // 2,
-                    ALTO // 2 + 30
+                    ALTO // 2 - 85
+                )
+            )
+        )
+
+        # Onda de sonido animada.
+        if frame > 55:
+            puntos = []
+
+            centro_y = ALTO // 2 - 20
+            ancho_onda = 480
+
+            inicio_x = (
+                ANCHO // 2
+                - ancho_onda // 2
+            )
+
+            for x_local in range(
+                0,
+                ancho_onda,
+                8
+            ):
+                amplitud = (
+                    10
+                    + 12
+                    * abs(
+                        math.sin(
+                            frame * 0.06
+                            + x_local * 0.04
+                        )
+                    )
+                )
+
+                y = (
+                    centro_y
+                    + math.sin(
+                        x_local * 0.08
+                        + frame * 0.12
+                    )
+                    * amplitud
+                )
+
+                puntos.append(
+                    (
+                        inicio_x + x_local,
+                        int(y)
+                    )
+                )
+
+            if len(puntos) > 1:
+                pygame.draw.lines(
+                    ventana,
+                    color_nivel,
+                    False,
+                    puntos,
+                    2
+                )
+
+        # Objetivo, solo si contiene texto.
+        if frame > 90 and objetivo:
+            texto_objetivo = fuente_mediana.render(
+                objetivo,
+                True,
+                BLANCO
+            )
+
+            texto_objetivo.set_alpha(alpha)
+
+            ventana.blit(
+                texto_objetivo,
+                texto_objetivo.get_rect(
+                    center=(
+                        ANCHO // 2,
+                        ALTO // 2 + 60
+                    )
+                )
+            )
+
+        # Advertencia.
+        if frame > 130:
+            texto_advertencia = fuente_pequena.render(
+                advertencia,
+                True,
+                GRIS_CLARO
+            )
+
+            texto_advertencia.set_alpha(alpha)
+
+            ventana.blit(
+                texto_advertencia,
+                texto_advertencia.get_rect(
+                    center=(
+                        ANCHO // 2,
+                        ALTO // 2 + 110
+                    )
+                )
+            )
+
+        # Texto para saltar la transición.
+        texto_saltar = fuente_pequena.render(
+            "ENTER para continuar",
+            True,
+            GRIS_CLARO
+        )
+
+        texto_saltar.set_alpha(
+            max(
+                0,
+                alpha // 2
+            )
+        )
+
+        ventana.blit(
+            texto_saltar,
+            texto_saltar.get_rect(
+                center=(
+                    ANCHO // 2,
+                    ALTO - 45
                 )
             )
         )
@@ -407,170 +691,10 @@ def mostrar_transicion(
         pygame.display.flip()
         reloj.tick(FPS)
 
+    if sonido_transicion is not None:
+        sonido_transicion.stop()
+
     return True
-
-
-# ==========================================================
-# LUZ TEMPORAL
-# ==========================================================
-
-def dibujar_luz_temporal(
-    nivel,
-    jugador,
-    enemigos,
-    camera
-):
-    if not jugador.tiene_luz():
-        return
-
-    centro_mundo = pygame.Vector2(
-        jugador.rect.center
-    )
-
-    centro_pantalla = camera.aplicar_punto(
-        jugador.rect.center
-    )
-
-    capa = pygame.Surface(
-        (ANCHO, ALTO),
-        pygame.SRCALPHA
-    )
-
-    pygame.draw.circle(
-        capa,
-        (60, 170, 220, 38),
-        centro_pantalla,
-        RADIO_LUZ
-    )
-
-    ventana.blit(
-        capa,
-        (0, 0)
-    )
-
-    # Mostrar paredes cercanas.
-    for pared in nivel.PAREDES:
-        distancia = centro_mundo.distance_to(
-            pygame.Vector2(
-                pared.center
-            )
-        )
-
-        margen = max(
-            pared.width,
-            pared.height
-        ) / 2
-
-        if distancia <= RADIO_LUZ + margen:
-            pygame.draw.rect(
-                ventana,
-                (70, 130, 160),
-                camera.aplicar_rect(
-                    pared
-                ),
-                2
-            )
-
-    # Mostrar la salida si está cerca.
-    distancia_salida = centro_mundo.distance_to(
-        pygame.Vector2(
-            nivel.SALIDA.center
-        )
-    )
-
-    if distancia_salida <= RADIO_LUZ:
-        pygame.draw.rect(
-            ventana,
-            AZUL_CLARO,
-            camera.aplicar_rect(
-                nivel.SALIDA
-            ),
-            3
-        )
-
-
-# ==========================================================
-# HUD
-# ==========================================================
-
-def dibujar_hud(
-    nivel_actual,
-    nivel,
-    jugador,
-    orbes_recogidos
-):
-    nivel_texto = fuente_pequena.render(
-        (
-            f"Nivel {nivel_actual + 1}: "
-            f"{nivel.NOMBRE}"
-        ),
-        True,
-        GRIS_CLARO
-    )
-    
-    vidas_texto = fuente_pequena.render(
-    f"VIDAS: {jugador.vidas}",
-    True,
-    ROJO
-    )
-
-    ventana.blit(
-    vidas_texto,
-    (14, 62)
-    )
-
-
-
-    ventana.blit(
-        nivel_texto,
-        (14, 12)
-    )
-
-    objetos_texto = fuente_pequena.render(
-        f"Orbes: {orbes_recogidos}",
-        True,
-        AZUL_CLARO
-    )
-
-    ventana.blit(
-        objetos_texto,
-        (14, 37)
-    )
-
-    if jugador.tiene_luz():
-        segundos = (
-            jugador.tiempo_luz_restante()
-        )
-
-        texto_luz = fuente_pequena.render(
-            f"LUZ: {segundos:.1f} s",
-            True,
-            AZUL_CLARO
-        )
-
-    elif jugador.pulso_disponible():
-        texto_luz = fuente_pequena.render(
-            "PULSO LISTO",
-            True,
-            VERDE
-        )
-
-    else:
-        texto_luz = fuente_pequena.render(
-            "PULSO RECARGANDO",
-            True,
-            AMARILLO
-        )
-
-    ventana.blit(
-        texto_luz,
-        (
-            ANCHO
-            - texto_luz.get_width()
-            - 14,
-            12
-        )
-    )
 
 
 # ==========================================================
@@ -578,77 +702,32 @@ def dibujar_hud(
 # ==========================================================
 
 def dibujar_mundo(
-    nivel_actual,
     nivel,
     jugador,
     enemigos,
-    orbes,
-    camera,
-    orbes_recogidos
+    camera
 ):
+    # Pantalla completamente negra.
     ventana.fill(NEGRO)
 
-    dibujar_luz_temporal(
-        nivel,
-        jugador,
-        enemigos,
-        camera
-    )
-
+    # Dibujar ondas y rebotes del sonido.
     jugador.dibujar_ecos(
         ventana,
         camera
     )
 
-    for orbe in orbes:
-        orbe.dibujar(
-            ventana,
-            camera
-        )
-
+    # Dibujar enemigos.
     for enemigo in enemigos:
-        distancia = enemigo.pos.distance_to(
-            jugador.rect.center
-        )
-
-        visible_por_luz = (
-            jugador.tiene_luz()
-            and distancia <= RADIO_LUZ
-        )
-
         enemigo.dibujar(
             ventana,
             camera,
-            visible_por_luz
+            False
         )
 
-    posicion_jugador = (
-        camera.aplicar_punto(
-            jugador.rect.center
-        )
-    )
-
-    if jugador.debe_dibujarse():
-
-       pygame.draw.circle(
+    # Dibujar el punto azul al final.
+    jugador.dibujar(
         ventana,
-        ROJO,
-        posicion_jugador,
-        RADIO_JUGADOR
-    )
-       pygame.draw.circle(
-        ventana,
-        BLANCO,
-        posicion_jugador,
-        RADIO_JUGADOR,
-        1
-    )
-
-    dibujar_hud(
-        nivel_actual,
-        nivel,
-        jugador,
-        orbes_recogidos
+        camera
     )
 
 
@@ -657,15 +736,21 @@ def dibujar_mundo(
 # ==========================================================
 
 nivel_actual = 0
-orbes_recogidos = 0
+
+# Opciones del menú:
+# 0 = Jugar
+# 1 = Instrucciones
+# 2 = Salir
+opcion_menu = 0
 
 (
     nivel,
     jugador,
     enemigos,
-    orbes,
     camera
-) = crear_nivel(nivel_actual)
+) = crear_nivel(
+    nivel_actual
+)
 
 tiempo_ultimo_paso = 0
 
@@ -679,6 +764,10 @@ running = True
 
 while running:
 
+    # ======================================================
+    # EVENTOS
+    # ======================================================
+
     for evento in pygame.event.get():
 
         if evento.type == pygame.QUIT:
@@ -686,20 +775,115 @@ while running:
 
         elif evento.type == pygame.KEYDOWN:
 
+            # ==============================================
+            # TECLA ESC
+            # ==============================================
+
             if evento.key == pygame.K_ESCAPE:
-                running = False
 
-            elif (
-                estado == "menu"
-                and evento.key == pygame.K_RETURN
-            ):
-                estado = "jugando"
+                if estado == "instrucciones":
+                    reproducir_sonido(
+                        sonido_menu_confirmar
+                    )
 
-                if not mostrar_transicion(
-                    nivel_actual + 1,
-                    nivel.NOMBRE
-                ):
+                    estado = "menu"
+                    opcion_menu = 0
+
+                    cambiar_musica("menu")
+
+                elif estado == "pausa":
+                    estado = "jugando"
+
+                    if audio_disponible:
+                        pygame.mixer.music.unpause()
+
+                else:
                     running = False
+
+            # ==============================================
+            # MENÚ
+            # ==============================================
+
+            elif estado == "menu":
+
+                if evento.key in (
+                    pygame.K_w,
+                    pygame.K_UP
+                ):
+                    opcion_menu = (
+                        opcion_menu - 1
+                    ) % 3
+
+                    reproducir_sonido(
+                        sonido_menu_mover
+                    )
+
+                elif evento.key in (
+                    pygame.K_s,
+                    pygame.K_DOWN
+                ):
+                    opcion_menu = (
+                        opcion_menu + 1
+                    ) % 3
+
+                    reproducir_sonido(
+                        sonido_menu_mover
+                    )
+
+                elif evento.key == pygame.K_RETURN:
+                    reproducir_sonido(
+                        sonido_menu_confirmar
+                    )
+
+                    # JUGAR
+                    if opcion_menu == 0:
+                        estado = "jugando"
+
+                        camera.actualizar(
+                            jugador.rect
+                        )
+
+                        if not mostrar_transicion(
+                            nivel_actual + 1,
+                            nivel.NOMBRE
+                        ):
+                            running = False
+                        else:
+                            cambiar_musica(
+                                "ambient"
+                            )
+
+                    # INSTRUCCIONES
+                    elif opcion_menu == 1:
+                        estado = "instrucciones"
+
+                    # SALIR
+                    elif opcion_menu == 2:
+                        detener_musica(400)
+                        running = False
+
+            # ==============================================
+            # INSTRUCCIONES
+            # ==============================================
+
+            elif estado == "instrucciones":
+
+                if evento.key in (
+                    pygame.K_RETURN,
+                    pygame.K_BACKSPACE
+                ):
+                    reproducir_sonido(
+                        sonido_menu_confirmar
+                    )
+
+                    estado = "menu"
+                    opcion_menu = 0
+
+                    cambiar_musica("menu")
+
+            # ==============================================
+            # PAUSA
+            # ==============================================
 
             elif evento.key == pygame.K_p:
 
@@ -715,14 +899,22 @@ while running:
                     if audio_disponible:
                         pygame.mixer.music.unpause()
 
+            # ==============================================
+            # PULSO SONORO
+            # ==============================================
+
             elif (
                 estado == "jugando"
                 and evento.key == pygame.K_SPACE
             ):
                 if jugador.emitir():
-                    if sonido_pulso is not None:
-                        sonido_pulso.stop()
-                        sonido_pulso.play()
+                    reproducir_sonido(
+                        sonido_pulso
+                    )
+
+            # ==============================================
+            # REINICIAR DESPUÉS DE PERDER
+            # ==============================================
 
             elif (
                 estado == "game_over"
@@ -732,7 +924,6 @@ while running:
                     nivel,
                     jugador,
                     enemigos,
-                    orbes,
                     camera
                 ) = crear_nivel(
                     nivel_actual
@@ -741,22 +932,28 @@ while running:
                 tiempo_ultimo_paso = 0
                 estado = "jugando"
 
+                camera.actualizar(
+                    jugador.rect
+                )
+
                 cambiar_musica(
                     "ambient"
                 )
+
+            # ==============================================
+            # REINICIAR DESPUÉS DE GANAR
+            # ==============================================
 
             elif (
                 estado == "victoria_final"
                 and evento.key == pygame.K_r
             ):
                 nivel_actual = 0
-                orbes_recogidos = 0
 
                 (
                     nivel,
                     jugador,
                     enemigos,
-                    orbes,
                     camera
                 ) = crear_nivel(
                     nivel_actual
@@ -764,44 +961,45 @@ while running:
 
                 estado = "jugando"
 
-                mostrar_transicion(
+                camera.actualizar(
+                    jugador.rect
+                )
+
+                if not mostrar_transicion(
                     nivel_actual + 1,
                     nivel.NOMBRE
-                )
+                ):
+                    running = False
+                else:
+                    cambiar_musica(
+                        "ambient"
+                    )
 
     # ======================================================
     # MENÚ
     # ======================================================
 
     if estado == "menu":
-        ventana.fill(NEGRO)
-
-        texto_centrado(
-            "PROYECTO ECO",
+        dibujar_menu_inicio(
+            ventana,
+            fondo_menu,
+            opcion_menu,
             fuente_grande,
-            AZUL_CLARO,
-            ALTO // 2 - 100
+            fuente_mediana,
+            fuente_pequena
         )
 
-        texto_centrado(
-            "Escucha. Revela. Sobrevive.",
-            fuente_mediana,
-            BLANCO,
-            ALTO // 2 - 30
-        )
+    # ======================================================
+    # INSTRUCCIONES
+    # ======================================================
 
-        texto_centrado(
-            "Tres niveles te esperan",
+    elif estado == "instrucciones":
+        dibujar_instrucciones(
+            ventana,
+            fondo_menu,
+            fuente_grande,
             fuente_mediana,
-            GRIS_CLARO,
-            ALTO // 2 + 20
-        )
-
-        texto_centrado(
-            "Presiona ENTER para comenzar",
-            fuente_mediana,
-            VERDE,
-            ALTO // 2 + 85
+            fuente_pequena
         )
 
     # ======================================================
@@ -814,8 +1012,14 @@ while running:
             nivel.PAREDES
         )
 
+        # La cámara sigue al jugador en el mismo fotograma.
+        camera.actualizar(
+            jugador.rect
+        )
+
         ahora = pygame.time.get_ticks()
 
+        # Pasos del jugador.
         if (
             jugador_se_movio
             and ahora - tiempo_ultimo_paso
@@ -830,29 +1034,15 @@ while running:
 
             tiempo_ultimo_paso = ahora
 
-        camera.actualizar(
-            jugador.rect
-        )
-
+        # Actualizar ondas de sonido.
         jugador.actualizar_ecos(
             nivel.PAREDES,
             nivel.SALIDA
         )
 
-        # Recoger orbes.
-        for orbe in orbes:
-            if orbe.intentar_recoger(
-                jugador.rect
-            ):
-                jugador.activar_luz()
-
-                orbes_recogidos += 1
-
-                if sonido_orbe is not None:
-                    sonido_orbe.play()
-
         # Actualizar enemigos.
         for enemigo in enemigos:
+
             enemigo.activar_si_eco_cerca(
                 jugador.ecos
             )
@@ -863,11 +1053,14 @@ while running:
                 enemigos
             )
 
+        # Música dinámica:
+        # ambiente, tensión o persecución.
         actualizar_musica(
             jugador,
             enemigos
         )
 
+        # Comprobar colisión con enemigos.
         jugador_atrapado = any(
             enemigo.colision_jugador(
                 jugador.rect.center
@@ -876,43 +1069,39 @@ while running:
         )
 
         if jugador_atrapado:
+            dano_aplicado = jugador.recibir_dano()
 
-           dano_aplicado = jugador.recibir_dano()
+            if dano_aplicado:
 
-           if dano_aplicado:
+                if jugador.vidas <= 0:
+                    estado = "game_over"
 
-            if jugador.vidas <= 0:
+                    cambiar_musica(
+                        "ambient"
+                    )
 
-                estado = "game_over"
+                else:
+                    jugador.reaparecer(
+                        nivel.JUGADOR_INICIO
+                    )
 
-                cambiar_musica(
-                "ambient"
-                )
+                    enemigos = crear_enemigos(
+                        nivel
+                    )
 
-            else:
+                    camera.actualizar(
+                        jugador.rect
+                    )
 
-            # Regresar al inicio del nivel.
-                jugador.reaparecer(
-                nivel.JUGADOR_INICIO
-                )
+                    tiempo_ultimo_paso = (
+                        pygame.time.get_ticks()
+                    )
 
-            # Reiniciar enemigos para evitar
-            # que estén esperando al jugador.
-                enemigos = crear_enemigos(
-                nivel
-                )
+                    cambiar_musica(
+                        "ambient"
+                    )
 
-                camera.actualizar(
-                jugador.rect
-                )
-
-                tiempo_ultimo_paso = (
-                pygame.time.get_ticks()
-                )
-
-                cambiar_musica(
-                "ambient"
-                )
+        # Comprobar salida del nivel.
         elif nivel.SALIDA.colliderect(
             jugador.rect
         ):
@@ -930,7 +1119,6 @@ while running:
                     nivel,
                     jugador,
                     enemigos,
-                    orbes,
                     camera
                 ) = crear_nivel(
                     nivel_actual
@@ -938,8 +1126,8 @@ while running:
 
                 tiempo_ultimo_paso = 0
 
-                cambiar_musica(
-                    "ambient"
+                camera.actualizar(
+                    jugador.rect
                 )
 
                 if not mostrar_transicion(
@@ -947,15 +1135,16 @@ while running:
                     nivel.NOMBRE
                 ):
                     running = False
+                else:
+                    cambiar_musica(
+                        "ambient"
+                    )
 
         dibujar_mundo(
-            nivel_actual,
             nivel,
             jugador,
             enemigos,
-            orbes,
-            camera,
-            orbes_recogidos
+            camera
         )
 
     # ======================================================
@@ -963,15 +1152,11 @@ while running:
     # ======================================================
 
     elif estado == "pausa":
-
         dibujar_mundo(
-            nivel_actual,
             nivel,
             jugador,
             enemigos,
-            orbes,
-            camera,
-            orbes_recogidos
+            camera
         )
 
         pantalla_estado(
@@ -985,15 +1170,11 @@ while running:
     # ======================================================
 
     elif estado == "game_over":
-
         dibujar_mundo(
-            nivel_actual,
             nivel,
             jugador,
             enemigos,
-            orbes,
-            camera,
-            orbes_recogidos
+            camera
         )
 
         pantalla_estado(
@@ -1007,7 +1188,6 @@ while running:
     # ======================================================
 
     elif estado == "victoria_final":
-
         ventana.fill(NEGRO)
 
         texto_centrado(
@@ -1025,13 +1205,6 @@ while running:
         )
 
         texto_centrado(
-            f"Orbes recogidos: {orbes_recogidos}",
-            fuente_mediana,
-            AZUL_CLARO,
-            ALTO // 2 + 35
-        )
-
-        texto_centrado(
             "Presiona R para jugar nuevamente",
             fuente_pequena,
             GRIS_CLARO,
@@ -1041,6 +1214,11 @@ while running:
     pygame.display.flip()
     reloj.tick(FPS)
 
+
+if sonido_transicion is not None:
+    sonido_transicion.stop()
+
+detener_musica(200)
 
 pygame.quit()
 sys.exit()
